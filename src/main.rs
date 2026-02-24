@@ -7,8 +7,8 @@ mod instrument {
     */
 
     use std::{
-        collections::{HashMap, hash_map},
-        hash::{BuildHasher, BuildHasherDefault},
+        collections::HashMap,
+        hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
         mem,
         panic::Location,
         sync::Mutex,
@@ -32,7 +32,7 @@ mod instrument {
         let loc = Location::caller();
 
         // Compute the hash of the location
-        let hash = BuildHasherDefault::<ahash::AHasher>::default().hash_one(&loc);
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&loc);
 
         // Add the hash to the current path
         *CURRENT_PATH.lock().unwrap() ^= hash;
@@ -80,25 +80,18 @@ mod instrument {
                 // Execute our instrumented function
                 let path = exec(|| target(&args));
 
-                // Add this input to the corpus if it resulted in a new path
-                match corpus.entry(path) {
-                    hash_map::Entry::Vacant(entry) => {
-                        // This is the first time we've seen this path
-                        entry.insert(args);
-                    }
-                    hash_map::Entry::Occupied(mut entry) => {
-                        // We've seen this path before, try to simplify our corpus
-                        for reduction in reduce(entry.get()) {
-                            if exec(|| target(&reduction)) == path {
-                                entry.insert(reduction);
-                            }
-                        }
+                // Record this path in our corpus, if it isn't present already
+                let args = corpus.entry(path).or_insert(args);
+
+                // Try reduce the arguments to a simpler form
+                for reduction in reduce(args) {
+                    if exec(|| target(&reduction)) == path {
+                        *args = reduction;
                     }
                 }
             }
 
             // Refill the queue with a new set of inputs
-            // by permuting our existing corpus
             for args in corpus.values() {
                 for permutation in permute(args) {
                     queue.push(permutation);
